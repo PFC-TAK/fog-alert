@@ -37,4 +37,5 @@ date,sunrise,forecast,spots_fog,spots_mist,observed,min_visibility_m
 2026-12-12,08:24,Mist,1,5,Mist,13000
 2026-12-13,08:25,Mist,0,2,clear,5300
 2026-12-14,08:26,clear,0,1,clear,22600
-2026-12-15,08:27,clear,0,0,,
+2026-12-15,08:27,clear,0,0,clear,46000
+2026-12-16,08:28,clear,0,0,,
