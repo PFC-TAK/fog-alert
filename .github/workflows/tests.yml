@@ -1,0 +1,22 @@
+name: Tests
+
+# Runs on every pull request and whenever something changes on main.
+# It doesn't get the ntfy topic, so it can never send a notification.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check config.json
+        run: python3 tests/check_config.py
+      - name: Run the tests
+        run: python3 -m unittest discover -s tests -v

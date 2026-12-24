@@ -1,0 +1,112 @@
+"""The fog logic exists twice, in fog_check.py and in index.html. Both must always say the same."""
+
+import contextlib
+import io
+import json
+import os
+import random
+import subprocess
+import unittest
+import urllib.error
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+
+from helpers import OfflineTest, fixed_clock, fog_check, forecast
+
+SPOTS = [("A", 50.92, 6.98), ("B", 50.94, 6.98), ("C", 50.94, 6.98), ("D", 51.02, 6.92), ("E", 51.06, 6.86), ("F", 50.86, 7.14)]
+AIRPORT = (fog_check.OBS["name"], fog_check.OBS["lat"], fog_check.OBS["lon"])
+CASES = 500
+MORNINGS = [("2026-12-24", "08:32"), ("2027-03-27", "07:15"), ("2027-06-20", "05:18"), ("2027-10-30", "07:20")]
+
+
+def random_hour(rng):
+    """Values right at the thresholds and just beside them, and sometimes missing."""
+    c = fog_check
+    spread = rng.choice([0, c.FOG_SPREAD_C, c.FOG_SPREAD_C + 0.1, c.MIST_SPREAD_C, c.MIST_SPREAD_C + 0.1, 4, 4])
+    temp = rng.choice([None, c.RIME_MAX_TEMP_C, c.RIME_MAX_TEMP_C + 0.1, 6, 6])
+    cloud = [None, 0, c.SUN_MAX_PERCENT, c.SUN_MAX_PERCENT + 1, c.GREY_MIN_PERCENT - 1, c.GREY_MIN_PERCENT, 100]
+    return {
+        "weather_code": rng.choice([None] + [3] * 30 + [45, 48]),
+        "temperature_2m": temp,
+        "dew_point_2m": None if temp is None else round(temp - spread, 1),
+        "wind_speed_10m": rng.choice([None, c.FOG_WIND_KMH, c.FOG_WIND_KMH + 0.1, c.MIST_WIND_KMH, c.MIST_WIND_KMH + 0.1, 20, 20, 20]),
+        "cloud_cover_low": rng.choice([None, 0, c.FOG_LOW_CLOUD_PERCENT - 1, c.FOG_LOW_CLOUD_PERCENT, 100]),
+        "cloud_cover_mid": rng.choice(cloud), "cloud_cover_high": rng.choice(cloud),
+        "visibility": rng.choice([None] * 5 + [20000] * 20 + [c.FOG_VISIBILITY_M - 1, c.FOG_VISIBILITY_M,
+                                                             c.MIST_VISIBILITY_M - 1, c.MIST_VISIBILITY_M]),
+    }
+
+
+def random_forecast(rng, lat, lon, day, sunrise):
+    # Sometimes one kind of data is missing completely, like visibility since DWD dropped it
+    missing = dict.fromkeys(rng.choice([[], [], ["visibility"], ["cloud_cover_mid", "cloud_cover_high"]]))
+    return forecast(lat, lon, lambda hour: {**random_hour(rng), **missing}, day, sunrise)
+
+
+def random_case(rng):
+    day, sunrise = rng.choice(MORNINGS)
+    by_grid = {(lat, lon): random_forecast(rng, lat, lon, day, sunrise) for _, lat, lon in SPOTS}
+    return {"spots": [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in SPOTS],
+            "forecasts": [by_grid[lat, lon] for _, lat, lon in SPOTS], "now": f"{day}T20:00"}
+
+
+class PageMatchesScript(OfflineTest):
+    @classmethod
+    def setUpClass(cls):
+        rng = random.Random(2026)
+        cls.cases = [random_case(rng) for _ in range(CASES)]
+        points = [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in SPOTS]
+        result = subprocess.run(["node", str(Path(__file__).parent / "page_logic.js")], capture_output=True, text=True, timeout=60,
+                                input=json.dumps({"config": fog_check.CONFIG, "cases": cls.cases, "request_spots": points}))
+        if result.returncode:
+            raise RuntimeError("The script in index.html didn't run:\n" + result.stderr)
+        cls.page = json.loads(result.stdout)
+
+    def script_says(self, case):
+        """The lines of the notification, and how many spots have fog and mist."""
+        history, sent = [], []
+        self.patch(fog_check, "datetime", fixed_clock(case["now"]))
+        self.patch(fog_check, "SPOTS", SPOTS)
+        self.patch(fog_check, "fetch_forecasts", lambda points: case["forecasts"] + case["forecasts"][:1])
+        self.patch(fog_check, "send", lambda topic, title, message: sent.append(message))
+        self.patch(fog_check, "update_history", lambda path, now, row: history.append(row))
+        with mock.patch.dict(os.environ, {"NTFY_TOPIC": "test", "ALWAYS_NOTIFY": "true"}), contextlib.redirect_stdout(io.StringIO()):
+            fog_check.main()
+        return sent[0].split("\n"), int(history[0]["spots_fog"]), int(history[0]["spots_mist"])
+
+    def page_says(self, result):
+        """The same, from what the page worked out."""
+        lines = [fog_check.describe({**row, "hits": [{"time": datetime.fromisoformat(t)} for t in row["hits"]]})
+                 for row in result["rows"]]
+        sunrise = datetime.fromisoformat(result["sunrise"])
+        return lines + [f"Sunrise {fog_check.hm(sunrise)}"], result["fog"], result["mist"]
+
+    def test_same_result_on_every_morning(self):
+        for number, (case, result) in enumerate(zip(self.cases, self.page["cases"], strict=True)):
+            self.assertEqual(self.script_says(case), self.page_says(result), f"Script and page disagree on random morning {number}")
+
+    def test_the_random_mornings_cover_everything(self):
+        rows = [row for result in self.page["cases"] for row in result["rows"]]
+        self.assertEqual({row["label"] for row in rows}, {"Fog", "Mist", None})
+        self.assertEqual({row["sky"] for row in rows}, {"sun", "some sun", "grey", None})
+        self.assertEqual({row["rime"] for row in rows}, {True, False})
+
+    def test_same_forecast_request_and_same_retry_without_visibility(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value = io.StringIO("[]")
+        refused = urllib.error.HTTPError("url", 400, "Bad Request", None, None)
+        urlopen = self.patch(fog_check.urllib.request, "urlopen", mock.Mock(side_effect=[refused, answer]))
+        fog_check.fetch_forecasts(SPOTS)
+
+        def parameters(url):
+            return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        script = [parameters(call.args[0]) for call in urlopen.call_args_list]
+        self.assertEqual(script, [parameters(url) for url in self.page["requests"]])
+        self.assertIn("visibility", script[0]["hourly"][0])
+        self.assertNotIn("visibility", script[1]["hourly"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()
