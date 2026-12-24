@@ -19,6 +19,7 @@ Owner: Felix. He edits through the GitHub website and checks results on his iPho
 - **`index.html`**: static page on GitHub Pages (https://pfc-tak.github.io/fog-alert/), installed as an iPhone home-screen web app.
   - In the browser it fetches Open-Meteo and Bright Sky live, and reads `config.json` and `history.csv` (from raw.githubusercontent.com).
   - Shows two tabs (the next two mornings), a Leaflet map (1.9.4 from unpkg, OpenStreetMap tiles; CARTO now needs an API key), the observation at the airport, per-spot cards and the track record.
+  - Shows a warning at the top when `history.csv` has no row for today, i.e. last night's run is missing. So every successful run must add its row, even if Bright Sky is down.
   - Icons: `favicon.svg` and `apple-touch-icon.png`.
 - **`config.json`** is the single source of truth for spots (name, lat, lon, area) and thresholds. The script and the page both read it.
   - Names starting with "TB" are the Trümmerberge (WWII rubble hills). `"far": true` keeps a spot out of the map's starting view (the two in Mönchengladbach); it is still checked and counted like the others.

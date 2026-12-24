@@ -27,6 +27,7 @@
   --fog-text: #ffffff;
   --mist: #a8b9c3;
   --mist-text: #162027;
+  --warn: #a3400f;
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light;
@@ -43,6 +44,7 @@
     --fog-text: #0e1418;
     --mist: #5d707c;
     --mist-text: #eef3f5;
+    --warn: #f0a878;
     color-scheme: dark;
   }
 }
@@ -76,6 +78,9 @@ button {
   cursor: pointer;
 }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.alarm { margin: 0; padding: 12px 16px; background: var(--surface); border: 2px solid var(--warn); border-radius: 12px; font-size: 0.95rem; }
+.alarm strong { color: var(--warn); }
+.alarm a { color: var(--accent); }
 .summary { display: grid; gap: 12px; }
 .summary h2 { margin: 0; font-size: 1.9rem; line-height: 1.15; font-weight: 600; text-wrap: balance; }
 .summary p { margin: 0; color: var(--muted); font-family: var(--font-data); font-size: 0.9rem; }
@@ -175,9 +180,12 @@ footer a { color: var(--accent); }
     <div>
       <h1>Köln Fog Check</h1>
       <div class="stamp" id="stamp">Loading…</div>
+      <div class="stamp" id="last-check"></div>
     </div>
     <button id="refresh" type="button">Refresh</button>
   </header>
+
+  <p class="alarm" id="alarm" role="alert" hidden></p>
 
   <section class="summary" aria-live="polite">
     <div class="tabs" id="tabs" role="tablist" aria-label="Which morning"></div>
@@ -247,12 +255,14 @@ const hour = s => Number(s.slice(11, 13));
 const addDays = (date, n) => fromMs(toMs(date + "T00:00") + n * 86400000).slice(0, 10);
 const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+const shortDate = date => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+  .format(new Date(date + "T12:00:00Z"));
+
 function dayLabel(date) {
   const today = state.now.slice(0, 10);
   if (date === today) return "This morning";
   if (date === addDays(today, 1)) return "Tomorrow";
-  return new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
-    .format(new Date(date + "T12:00:00Z"));
+  return shortDate(date);
 }
 
 function fmtVis(v) {
@@ -587,6 +597,26 @@ async function fetchHistory() {
   });
 }
 
+// Every evening run adds a row for the next morning. No row for today means last night's run is missing.
+function lastCheck(rows, now) {
+  const newest = rows.map(r => r.date).sort().pop();
+  return newest ? { evening: addDays(newest, -1), missed: newest < now.slice(0, 10) } : null;
+}
+
+function renderLastCheck(check) {
+  document.getElementById("last-check").textContent =
+    "Last evening check: " + (check ? shortDate(check.evening) : "couldn't load");
+  const alarm = document.getElementById("alarm");
+  alarm.hidden = !(check && check.missed);
+  if (alarm.hidden) return;
+  const link = el("a", null, "See what happened on GitHub");
+  link.href = "https://github.com/PFC-TAK/fog-alert/actions/workflows/fog-check.yml";
+  link.target = "_blank";
+  link.rel = "noopener";
+  alarm.replaceChildren(el("strong", null, "No record of last night's fog check."),
+    ` The last one was on ${shortDate(check.evening)}, so you may have missed an alert. The forecast below is loaded live and isn't affected. `, link);
+}
+
 function renderRecord(rows) {
   const box = document.getElementById("record");
   const done = rows.filter(r => r.observed).slice(-30);
@@ -655,6 +685,7 @@ async function load() {
     else document.getElementById("obs").replaceChildren(
       el("span", "facts", "Live observation unavailable right now. The forecast below still works."));
 
+    renderLastCheck(history.status === "fulfilled" ? lastCheck(history.value, now) : null);
     if (history.status === "fulfilled") renderRecord(history.value);
     else document.getElementById("record").replaceChildren(el("p", "facts", "Track record couldn't load right now."));
 
