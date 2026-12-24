@@ -373,7 +373,9 @@ function buildMorning(groups, date, now) {
   const count = test => rows.filter(test).reduce((n, r) => n + r.spots.length, 0);
   const fog = count(r => r.label === "Fog"), mist = count(r => r.label === "Mist");
   const sun = count(r => r.label && r.sky === "sun"), rime = count(r => r.label && r.rime);
-  return { date, rows, sunrise: rows[0].sunrise, fog, mist, sun, rime, label: fog ? "Fog" : mist ? "Mist" : null };
+  // Not a single hour with anything to judge fog by: a failed forecast, not a clear morning
+  const empty = !rows.some(r => r.hours.some(h => h.code != null || h.vis != null || (h.temp != null && h.dew != null)));
+  return { date, rows, empty, sunrise: rows[0].sunrise, fog, mist, sun, rime, label: fog ? "Fog" : mist ? "Mist" : null };
 }
 
 function el(tag, cls, text) {
@@ -392,7 +394,7 @@ function renderTabs() {
     b.id = `tab-${i}`;
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(i === state.sel));
-    const what = m.fog ? `Fog · ${m.fog} spot${m.fog > 1 ? "s" : ""}`
+    const what = m.empty ? "No data" : m.fog ? `Fog · ${m.fog} spot${m.fog > 1 ? "s" : ""}`
       : m.mist ? `Mist · ${m.mist} spot${m.mist > 1 ? "s" : ""}` : "No fog";
     b.append(el("span", "when", dayLabel(m.date)), el("span", "what", what));
     b.addEventListener("click", () => { state.sel = i; render(); });
@@ -402,7 +404,7 @@ function renderTabs() {
 
 function renderSummary(m) {
   const plural = n => (n === 1 ? "1 spot" : `${n} spots`);
-  let text = "No fog expected";
+  let text = m.empty ? "The forecast is empty, try again later" : "No fog expected";
   if (m.fog) text = `Fog at ${plural(m.fog)}`;
   else if (m.mist) text = `Mist at ${plural(m.mist)}`;
   if (m.fog && m.mist) text += `, mist at ${plural(m.mist)}`;
@@ -432,6 +434,7 @@ function renderSummary(m) {
 function renderSpots(m) {
   const box = document.getElementById("spots");
   box.replaceChildren();
+  if (m.empty) return;
   for (const row of m.rows) {
     const card = el("article", "spot " + (row.label ? row.label.toLowerCase() : "clear"));
     card.id = "spot-" + row.key;

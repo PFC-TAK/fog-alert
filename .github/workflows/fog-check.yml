@@ -17,12 +17,49 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      result: ${{ steps.fog.outcome }}
     steps:
       - uses: actions/checkout@v5
+      - id: fog
+        run: python3 fog_check.py
+        continue-on-error: true  # the second try takes over
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          ALWAYS_NOTIFY: ${{ inputs.always_notify }}
+      - name: Save history
+        run: |
+          [ -f history.csv ] || exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history.csv
+          git diff --cached --quiet || git commit -m "Fog history $(date +%F)"
+          git push
+
+  # Only runs if the check above failed. A new machine usually has a different internet address,
+  # which helps when Open-Meteo has blocked the first one for too many requests.
+  second-try:
+    needs: check
+    if: ${{ !cancelled() && needs.check.outputs.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Wait 10 minutes
+        run: sleep 600
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}  # the newest version, in case something was fixed while waiting
       - run: python3 fog_check.py
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           ALWAYS_NOTIFY: ${{ inputs.always_notify }}
+      - name: Report the failed check
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: >
+          curl --silent --show-error --fail --retry 3 --retry-all-errors --max-time 15 --output /dev/null
+          -H "Title: Fog check failed" -d "No forecast tonight. Check the page." "https://ntfy.sh/$NTFY_TOPIC"
       - name: Save history
         run: |
           [ -f history.csv ] || exit 0

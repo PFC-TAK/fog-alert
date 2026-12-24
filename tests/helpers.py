@@ -42,10 +42,11 @@ def fixed_clock(now):
 
 
 class OfflineTest(unittest.TestCase):
-    """Base class: any test that tries to reach the internet fails."""
+    """Base class: any test that tries to reach the internet fails, and waiting takes no time."""
 
     def setUp(self):
         self.patch(urllib.request, "urlopen", mock.Mock(side_effect=AssertionError("Tests must not use the internet")))
+        self.sleep = self.patch(fog_check.time, "sleep", mock.Mock())
 
     def patch(self, target, name, value):
         patcher = mock.patch.object(target, name, value)
