@@ -23,7 +23,7 @@ Owner: Felix. He edits through the GitHub website and checks results on his iPho
   - Shows a warning at the top when `history.csv` has no row for today, i.e. last night's run is missing. So every successful run must add its row, even if Bright Sky is down.
   - Icons: `favicon.svg` and `apple-touch-icon.png`.
 - **`config.json`** is the single source of truth for spots (name, lat, lon, area) and thresholds. The script and the page both read it.
-  - Names starting with "TB" are the Trümmerberge (WWII rubble hills). `"far": true` keeps a spot out of the map's starting view (the two in Mönchengladbach); it is still checked and counted like the others.
+  - Names starting with "TB " are the Trümmerberge (WWII rubble hills). The page gives them a coloured ring on the map. `"far": true` keeps a spot out of the map's starting view (the two in Mönchengladbach); it is still checked and counted like the others.
 
 ## Rules
 
