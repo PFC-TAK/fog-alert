@@ -520,7 +520,7 @@ function renderMap(m) {
   [...m.rows].reverse().forEach(row => {
     const c = colors[row.label];
     row.spots.forEach((s, idx) => {
-      bounds.push([s.lat, s.lon]);
+      if (!s.far) bounds.push([s.lat, s.lon]); // far spots don't zoom the map out
       const dot = L.circleMarker([s.lat, s.lon], {
         radius: row.label ? 9 : 6, weight: 2, color: c.stroke, fillColor: c.fill, fillOpacity: 1
       });

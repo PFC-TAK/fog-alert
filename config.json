@@ -40,6 +40,20 @@
     {"name": "Aachener Weiher", "lat": 50.934, "lon": 6.931, "area": "Neustadt-Süd"},
     {"name": "MediaPark", "lat": 50.9478, "lon": 6.9447, "area": "Neustadt-Nord"},
     {"name": "Königsforst", "lat": 50.9326, "lon": 7.133, "area": "Rath/Heumar"},
-    {"name": "Wahner Heide", "lat": 50.8547, "lon": 7.1444, "area": "by the airport"}
+    {"name": "Wahner Heide", "lat": 50.8547, "lon": 7.1444, "area": "by the airport"},
+    {"name": "TB Herkulesberg", "lat": 50.95223, "lon": 6.94055, "area": "Neustadt-Nord"},
+    {"name": "TB Gleisdreieck", "lat": 50.95522, "lon": 6.94201, "area": "Neustadt-Nord/Nippes"},
+    {"name": "TB Aachener Berg", "lat": 50.93295, "lon": 6.9286, "area": "Neustadt-Süd"},
+    {"name": "TB Beethovenpark", "lat": 50.91016, "lon": 6.91436, "area": "Sülz"},
+    {"name": "TB Efferen", "lat": 50.90095, "lon": 6.90763, "area": "Köln/Hürth border"},
+    {"name": "TB Longerich", "lat": 51.00182, "lon": 6.93036, "area": "Äußerer Grüngürtel"},
+    {"name": "TB Drei-Hügel-Park", "lat": 50.9612, "lon": 6.88631, "area": "Vogelsang"},
+    {"name": "TB Vingster Berg", "lat": 50.933, "lon": 7.03488, "area": "Vingst/Ostheim"},
+    {"name": "TB Rheinpark", "lat": 50.94952, "lon": 6.97598, "area": "Deutz"},
+    {"name": "TB Takufeld", "lat": 50.96036, "lon": 6.91324, "area": "Neuehrenfeld"},
+    {"name": "TB Riehler Aue", "lat": 50.96648, "lon": 6.99385, "area": "Riehl"},
+    {"name": "TB Nippeser Tälchen", "lat": 50.96833, "lon": 6.94937, "area": "Nippes"},
+    {"name": "TB Rheydter Höhe", "lat": 51.15686, "lon": 6.407, "area": "Mönchengladbach-Pongs", "far": true},
+    {"name": "TB Monte Scherbelino", "lat": 51.21627, "lon": 6.4383, "area": "Mönchengladbach", "far": true}
   ]
 }
