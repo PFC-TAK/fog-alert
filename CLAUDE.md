@@ -13,7 +13,9 @@ Owner: Felix. He edits through the GitHub website and checks results on his iPho
   - Adds "rime" when a fog hour is ≤ 0 °C or has weather code 48.
   - Groups spots that land in the same forecast grid cell.
   - Sends an ntfy push only when fog/mist is expected. The topic is in the `NTFY_TOPIC` secret.
+  - Tries each request up to three times (pauses of 5 and 20 s). An empty forecast counts as failed, not as clear.
   - Then updates `history.csv`: the forecast for the airport point, plus what the DWD station there observed on past mornings (Bright Sky API). The workflow commits that file.
+- **If the check fails:** the workflow's `second-try` job waits 10 minutes and runs it again on a new machine. If that fails too, it sends one notification: "Fog check failed" / "No forecast tonight. Check the page." (with `curl`, so it works even if the script can't start). The run is only red if both tries failed or `history.csv` could not be saved.
 - **`index.html`**: static page on GitHub Pages (https://pfc-tak.github.io/fog-alert/), installed as an iPhone home-screen web app.
   - In the browser it fetches Open-Meteo and Bright Sky live, and reads `config.json` and `history.csv` (from raw.githubusercontent.com).
   - Shows two tabs (the next two mornings), a Leaflet map (1.9.4 from unpkg, OpenStreetMap tiles; CARTO now needs an API key), the observation at the airport, per-spot cards and the track record.

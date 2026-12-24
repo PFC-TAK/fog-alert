@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from helpers import OfflineTest, fixed_clock, fog_check, forecast
+from helpers import CLEAR, NO_DATA, OfflineTest, fixed_clock, fog_check, forecast
 
 SPOTS = [("A", 50.92, 6.98), ("B", 50.94, 6.98), ("C", 50.94, 6.98), ("D", 51.02, 6.92), ("E", 51.06, 6.86), ("F", 50.86, 7.14)]
 AIRPORT = (fog_check.OBS["name"], fog_check.OBS["lat"], fog_check.OBS["lon"])
@@ -57,9 +57,12 @@ class PageMatchesScript(OfflineTest):
     def setUpClass(cls):
         rng = random.Random(2026)
         cls.cases = [random_case(rng) for _ in range(CASES)]
+        # Then mornings where all but one value is missing: which ones count as "no data"?
+        cls.almost_empty = [{**cls.cases[0], "now": "2026-12-24T20:00", "forecasts": [forecast(50.9, 7, hour)] * len(SPOTS)}
+                            for hour in [NO_DATA] + [{**NO_DATA, name: CLEAR[name]} for name in CLEAR]]
         points = [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in SPOTS]
         result = subprocess.run(["node", str(Path(__file__).parent / "page_logic.js")], capture_output=True, text=True, timeout=60,
-                                input=json.dumps({"config": fog_check.CONFIG, "cases": cls.cases, "request_spots": points}))
+                                input=json.dumps({"config": fog_check.CONFIG, "cases": cls.cases + cls.almost_empty, "request_spots": points}))
         if result.returncode:
             raise RuntimeError("The script in index.html didn't run:\n" + result.stderr)
         cls.page = json.loads(result.stdout)
@@ -84,14 +87,22 @@ class PageMatchesScript(OfflineTest):
         return lines + [f"Sunrise {fog_check.hm(sunrise)}"], result["fog"], result["mist"]
 
     def test_same_result_on_every_morning(self):
-        for number, (case, result) in enumerate(zip(self.cases, self.page["cases"], strict=True)):
+        for number, (case, result) in enumerate(zip(self.cases, self.page["cases"])):
+            self.assertFalse(result["empty"])
             self.assertEqual(self.script_says(case), self.page_says(result), f"Script and page disagree on random morning {number}")
 
     def test_the_random_mornings_cover_everything(self):
-        rows = [row for result in self.page["cases"] for row in result["rows"]]
+        rows = [row for result in self.page["cases"][:CASES] for row in result["rows"]]
         self.assertEqual({row["label"] for row in rows}, {"Fog", "Mist", None})
         self.assertEqual({row["sky"] for row in rows}, {"sun", "some sun", "grey", None})
         self.assertEqual({row["rime"] for row in rows}, {True, False})
+
+    def test_same_idea_of_an_empty_forecast(self):
+        def script_calls_it_empty(case):
+            return fog_check.no_data([fog_check.analyze(["A"], f, datetime.fromisoformat(case["now"])) for f in case["forecasts"]])
+        page = [result["empty"] for result in self.page["cases"][CASES:]]
+        self.assertEqual([script_calls_it_empty(case) for case in self.almost_empty], page)
+        self.assertEqual(set(page), {True, False})
 
     def test_same_forecast_request_and_same_retry_without_visibility(self):
         answer = mock.MagicMock()

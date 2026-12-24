@@ -73,10 +73,14 @@ class EveningRun(OfflineTest):
         self.assertEqual(self.run_script({"Poller Wiesen": CLEAR, "Rheinpark": CLEAR}, testing=True),
                          [("No fog", "Poller Wiesen: clear\nRheinpark: clear\nSunrise 8:32")])
 
-    def test_missing_data_counts_as_no_fog(self):
-        # Known weak spot, not how it should be: without any data you hear nothing.
-        # Change this test when the script learns to report it.
-        self.assertEqual(self.run_script({"Poller Wiesen": NO_DATA}), [])
+    def test_empty_forecast_is_a_failure_not_a_clear_morning(self):
+        with self.assertRaisesRegex(SystemExit, "empty"):
+            self.run_script({"Poller Wiesen": NO_DATA, "Rheinpark": NO_DATA})
+        self.assertEqual(self.sent, [])
+
+    def test_one_spot_without_data_does_not_stop_the_alert(self):
+        self.assertEqual(self.run_script({"Poller Wiesen": NO_DATA, "Rheinpark": FOG}),
+                         [("Fog: Rheinpark", "Rheinpark: Fog 8-10h, sun\nSunrise 8:32")])
 
     def test_history_gets_the_new_morning(self):
         self.run_script({"Poller Wiesen": FOG, "Rheinpark": MIST})
@@ -142,13 +146,38 @@ class SunriseWindow(OfflineTest):
         self.assertEqual(self.window("2027-10-30T20:00", "2027-10-30", "07:20"), ("2027-10-31T07:20", [6, 7, 8]))
 
 
-class ForecastRequest(OfflineTest):
-    def test_other_errors_are_not_hidden(self):
-        error = urllib.error.HTTPError("url", 429, "Too Many Requests", None, None)
-        urlopen = self.patch(fog_check.urllib.request, "urlopen", mock.Mock(side_effect=error))
+class Retries(OfflineTest):
+    def answers(self, *answers):
+        """What the internet does on each attempt: an error, or the text it answers with."""
+        def answer(text):
+            response = mock.MagicMock()
+            response.__enter__.return_value = io.StringIO(text)
+            return response
+        return self.patch(fog_check.urllib.request, "urlopen", mock.Mock(
+            side_effect=[a if isinstance(a, Exception) else answer(a) for a in answers]))
+
+    def quietly(self, action, *args):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return action(*args)
+
+    def test_forecast_after_two_hiccups(self):
+        # The timeout is what happened on 17 November 2026
+        self.answers(urllib.error.URLError(TimeoutError("timed out")), "<html>not a forecast", '[{"latitude": 51}]')
+        self.assertEqual(self.quietly(fog_check.fetch_forecasts, [("A", 51, 7)]), [{"latitude": 51}])
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [5, 20])
+
+    def test_gives_up_after_three_attempts(self):
+        # "Too many requests" is what happened on 23 November 2026
+        refused = urllib.error.HTTPError("url", 429, "Too Many Requests", None, None)
+        urlopen = self.answers(refused, refused, refused)
         with self.assertRaises(urllib.error.HTTPError):
-            fog_check.fetch_forecasts([("A", 51, 7)])
-        self.assertEqual(urlopen.call_count, 1)
+            self.quietly(fog_check.fetch_forecasts, [("A", 51, 7)])
+        self.assertEqual(urlopen.call_count, 3)
+
+    def test_notification_is_sent_again_if_ntfy_does_not_answer(self):
+        urlopen = self.answers(ConnectionResetError("reset"), "{}")
+        self.quietly(fog_check.send, "test", "Fog: 2 spots", "Rheinpark: Fog 7h")
+        self.assertEqual(urlopen.call_count, 2)
 
 
 class TrackRecord(OfflineTest):

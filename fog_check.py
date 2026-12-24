@@ -12,9 +12,11 @@ Spots and thresholds live in config.json, shared with the morning page (index.ht
 """
 
 import csv
+import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,7 +61,22 @@ MODEL = "icon_seamless"  # DWD ICON, uses the 2 km ICON-D2 for the next two days
 NTFY_URL = "https://ntfy.sh/"
 HOURLY = ["weather_code", "temperature_2m", "dew_point_2m", "wind_speed_10m",
           "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high"]
+TIMEOUT_S = 15
+RETRY_PAUSES_S = [5, 20]  # waits before the second and the third attempt
 HISTORY_FIELDS = ["date", "sunrise", "forecast", "spots_fog", "spots_mist", "observed", "min_visibility_m"]
+
+
+def with_retries(action):
+    """Runs action(). If the network or the service has a hiccup, waits and tries again."""
+    for pause in RETRY_PAUSES_S:
+        try:
+            return action()
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            if getattr(e, "code", None) == 400:
+                raise  # the request itself was refused, asking again won't help
+            print(f"Didn't work ({e}). Trying again in {pause} s.")
+            time.sleep(pause)
+    return action()
 
 
 def fetch_forecasts(points):
@@ -75,17 +92,17 @@ def fetch_forecasts(points):
             "models": MODEL,
         }
         url = API_URL + "?" + urllib.parse.urlencode(params)
-        with urllib.request.urlopen(url, timeout=30) as resp:
+        with urllib.request.urlopen(url, timeout=TIMEOUT_S) as resp:
             data = json.load(resp)
         return data if isinstance(data, list) else [data]
 
     try:
-        return get(HOURLY + ["visibility"])
+        return with_retries(lambda: get(HOURLY + ["visibility"]))
     except urllib.error.HTTPError as e:
         # DWD is dropping visibility; if Open-Meteo refuses it, ask without it.
         if e.code != 400:
             raise
-        return get(HOURLY)
+        return with_retries(lambda: get(HOURLY))
 
 
 def classify(h):
@@ -172,6 +189,12 @@ def analyze(names, data, now):
     }
 
 
+def no_data(rows):
+    """True if there isn't a single hour with anything to judge fog by. That's a failed forecast, not a clear morning."""
+    return not any(h["code"] is not None or h["vis"] is not None or (h["temp"] is not None and h["dew"] is not None)
+                   for r in rows for h in r["hours"])
+
+
 def hm(t):
     """6:00 instead of 06:00, shorter on the watch."""
     return f"{t.hour}:{t.minute:02d}"
@@ -207,8 +230,12 @@ def send(topic, title, message):
         headers={"Title": title},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        resp.read()
+
+    def post():
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+            resp.read()
+
+    with_retries(post)
 
 
 # --- Hit rate ------------------------------------------------------------
@@ -220,8 +247,12 @@ def fetch_observations(day, sunrise_hm):
     end = sunrise + timedelta(minutes=MINUTES_AFTER_SUNRISE)
     params = {"lat": OBS["lat"], "lon": OBS["lon"], "tz": TIMEZONE,
               "date": start.strftime("%Y-%m-%dT%H:%M"), "last_date": end.strftime("%Y-%m-%dT%H:%M")}
-    with urllib.request.urlopen(OBS_URL + "?" + urllib.parse.urlencode(params), timeout=30) as resp:
-        data = json.load(resp)
+
+    def get():
+        with urllib.request.urlopen(OBS_URL + "?" + urllib.parse.urlencode(params), timeout=TIMEOUT_S) as resp:
+            return json.load(resp)
+
+    data = with_retries(get)
     forecast_ids = {s["id"] for s in data.get("sources", []) if s.get("observation_type") == "forecast"}
     return [w for w in data.get("weather", []) if w.get("source_id") not in forecast_ids]
 
@@ -282,6 +313,8 @@ def main():
     airport, forecasts = forecasts[-1], forecasts[:-1]
 
     rows = [analyze(g["names"], g["data"], now) for g in group_by_grid(SPOTS, forecasts)]
+    if no_data(rows):
+        sys.exit("The forecast came back empty.")
     sunrise = rows[0]["sunrise"]
 
     # Fog first, then mist, then clear; within each, sunny first, then earliest

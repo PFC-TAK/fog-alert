@@ -23,7 +23,7 @@ page.pageRows = vm.runInContext(`(({ spots, forecasts, now }) => {
   const date = daily.time.find((t, i) => daily.sunrise[i] > now);
   const m = buildMorning(groupByGrid(spots, forecasts), date, now);
   return {
-    sunrise: m.sunrise, fog: m.fog, mist: m.mist,
+    sunrise: m.sunrise, fog: m.fog, mist: m.mist, empty: m.empty,
     rows: m.rows.map(r => ({
       names: r.spots.map(s => s.name), label: r.label, sky: r.sky, rime: r.rime, hits: r.hits.map(h => h.time)
     }))
