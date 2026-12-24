@@ -34,6 +34,7 @@ Owner: Felix. He edits through the GitHub website and checks results on his iPho
 ## Testing
 
 - The real end-to-end test: Actions → Fog check → Run workflow, with "testing" ticked. That sends a notification listing every spot even when there's no fog, and updates `history.csv`.
+- Automatic: `.github/workflows/tests.yml` runs `tests/check_config.py` and the tests in `tests/` on every pull request and every change on main. It never gets the `NTFY_TOPIC` secret. To run them locally: `python3 -m unittest discover -s tests` (needs Python and Node, nothing to install). They cover the exact notification text and check that `fog_check.py` and `index.html` give the same results.
 - Offline: mock `fetch_forecasts`, `send` and `fetch_observations` in `fog_check.py`. Open-Meteo, ntfy and Bright Sky may be unreachable from a sandbox. Remember that `fetch_forecasts` returns the spots plus one extra entry for the airport point.
 - Page: serve the folder (`python3 -m http.server`) and open it, or use Playwright with the API calls routed to fake JSON. Check it at phone width, in both dark and light mode.
 
