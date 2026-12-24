@@ -9,7 +9,7 @@ import subprocess
 import unittest
 import urllib.error
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -77,10 +77,17 @@ class PageMatchesScript(OfflineTest):
             ("2026-12-31T20:00", "2027-01-01T05:00", {"evening": "2026-12-31", "missed": False}),
             (None, "2026-12-25T05:00", None),  # empty history: can't tell, so no false alarm
         ]
+        # Sunrise 8:32: just before and after it, and just before and after the end of the checked window
+        sunrise = datetime(2026, 12, 25, 8, 32)
+        window_end = sunrise + timedelta(minutes=fog_check.MINUTES_AFTER_SUNRISE)
+        minute = timedelta(minutes=1)
+        cls.page_opened = [sunrise - minute, sunrise + minute, window_end, window_end + minute]
         points = [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in SPOTS]
         result = subprocess.run(["node", str(Path(__file__).parent / "page_logic.js")], capture_output=True, text=True, timeout=60,
                                 input=json.dumps({"config": fog_check.CONFIG, "cases": cls.cases + cls.almost_empty, "request_spots": points,
-                                                  "last_checks": [{"rows": history_after(run), "now": now} for run, now, _ in cls.last_checks]}))
+                                                  "last_checks": [{"rows": history_after(run), "now": now} for run, now, _ in cls.last_checks],
+                                                  "mornings": [{"daily": forecast(51, 7, CLEAR, "2026-12-25")["daily"],
+                                                                "now": t.isoformat(timespec="minutes")} for t in cls.page_opened]}))
         if result.returncode:
             raise RuntimeError("The script in index.html didn't run:\n" + result.stderr)
         cls.page = json.loads(result.stdout)
@@ -121,6 +128,10 @@ class PageMatchesScript(OfflineTest):
         page = [result["empty"] for result in self.page["cases"][CASES:]]
         self.assertEqual([script_calls_it_empty(case) for case in self.almost_empty], page)
         self.assertEqual(set(page), {True, False})
+
+    def test_page_keeps_this_morning_until_its_window_is_over(self):
+        today, tomorrow = ["2026-12-25", "2026-12-26"], ["2026-12-26", "2026-12-27"]
+        self.assertEqual(self.page["mornings"], [today, today, today, tomorrow])
 
     def test_page_notices_a_missing_evening_run(self):
         self.assertEqual(self.page["lastChecks"], [expected for _, _, expected in self.last_checks])

@@ -331,6 +331,13 @@ async function fetchObservation() {
   return res.json();
 }
 
+// The next two mornings. A morning stays until its checked window is over, so it doesn't vanish at sunrise
+// while you're out shooting. (The evening script always looks at the next sunrise.)
+function nextMornings(daily, now) {
+  const windowEnd = sunrise => toMs(sunrise) + C.minutes_after_sunrise * 60000;
+  return daily.time.filter((t, i) => windowEnd(daily.sunrise[i]) >= toMs(now)).slice(0, 2);
+}
+
 function hoursAroundSunrise(data, date, now) {
   const sunrise = data.daily.sunrise[data.daily.time.indexOf(date)];
   const start = toMs(sunrise) - C.minutes_before_sunrise * 60000;
@@ -694,8 +701,7 @@ async function loadConfig() {
 // Shows the next two mornings. Returns false if the forecast is too old to cover any.
 function showForecast({ config, forecast, loaded }) {
   const groups = groupByGrid(config.spots, forecast);
-  const daily = groups[0].data.daily;
-  const dates = daily.time.filter((t, i) => daily.sunrise[i] > state.now).slice(0, 2);
+  const dates = nextMornings(groups[0].data.daily, state.now);
   if (!dates.length) return false;
   state.mornings = dates.map(date => buildMorning(groups, date, state.now));
   if (state.sel >= state.mornings.length) state.sel = 0;
