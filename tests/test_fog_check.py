@@ -106,10 +106,10 @@ class Notification(OfflineTest):
     def test_only_a_title_and_plain_text(self):
         """No tags, priority or emoji: they show up as garbage on the watch."""
         urlopen = self.patch(fog_check.urllib.request, "urlopen", mock.MagicMock())
-        fog_check.send("test", "Fog: 2 spots", "Fähre Langel: Fog 7h")
+        fog_check.send("test", "Fog: Königsforst", "Königsforst: Fog 7h")
         request = urlopen.call_args.args[0]
-        self.assertEqual(request.headers, {"Title": "Fog: 2 spots"})
-        self.assertEqual(request.data, "Fähre Langel: Fog 7h".encode("utf-8"))
+        self.assertEqual(request.headers, {"Title": "Fog: Königsforst".encode("utf-8")})  # bytes, or "ö" arrives broken
+        self.assertEqual(request.data, "Königsforst: Fog 7h".encode("utf-8"))
 
 
 class Classify(OfflineTest):

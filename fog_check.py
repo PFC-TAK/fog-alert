@@ -227,7 +227,7 @@ def send(topic, title, message):
     req = urllib.request.Request(
         NTFY_URL + topic,
         data=message.encode("utf-8"),
-        headers={"Title": title},
+        headers={"Title": title.encode("utf-8")},  # as text, umlauts would be sent as Latin-1
         method="POST",
     )
 
