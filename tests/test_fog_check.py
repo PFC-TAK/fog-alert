@@ -89,10 +89,17 @@ class EveningRun(OfflineTest):
                 "date": "2026-12-25", "sunrise": "08:32", "forecast": "clear", "spots_fog": "1", "spots_mist": "1",
                 "observed": "", "min_visibility_m": ""}])
 
-    def test_broken_history_step_does_not_stop_the_alert(self):
+    def test_missing_observation_does_not_stop_the_alert_or_lose_the_new_row(self):
         sent = self.run_script({"Poller Wiesen": FOG}, observations=mock.Mock(side_effect=OSError("Bright Sky is down")))
         self.assertEqual(len(sent), 1)
-        self.assertIn("History not updated: Bright Sky is down", self.output)
+        self.assertIn("Observation not available: Bright Sky is down", self.output)
+        self.assertEqual(self.history.read_text(encoding="utf-8").splitlines()[1:],
+                         ["2026-12-24,08:32,clear,0,0,,", "2026-12-25,08:32,clear,1,0,,"])
+
+    def test_broken_history_step_does_not_stop_the_alert(self):
+        self.patch(fog_check, "update_history", mock.Mock(side_effect=OSError("disk full")))
+        self.assertEqual(len(self.run_script({"Poller Wiesen": FOG})), 1)
+        self.assertIn("History not updated: disk full", self.output)
 
 
 class Notification(OfflineTest):

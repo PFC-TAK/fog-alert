@@ -52,6 +52,14 @@ def random_case(rng):
             "forecasts": [by_grid[lat, lon] for _, lat, lon in SPOTS], "now": f"{day}T20:00"}
 
 
+def history_after(run):
+    """The history rows after an evening run at `run`."""
+    if not run:
+        return []
+    row = fog_check.analyze(["Airport"], forecast(50.86, 7.14, CLEAR, run[:10]), datetime.fromisoformat(run))
+    return [{"date": "2026-11-05"}, {"date": row["sunrise"].date().isoformat()}]
+
+
 class PageMatchesScript(OfflineTest):
     @classmethod
     def setUpClass(cls):
@@ -60,9 +68,19 @@ class PageMatchesScript(OfflineTest):
         # Then mornings where all but one value is missing: which ones count as "no data"?
         cls.almost_empty = [{**cls.cases[0], "now": "2026-12-24T20:00", "forecasts": [forecast(50.9, 7, hour)] * len(SPOTS)}
                             for hour in [NO_DATA] + [{**NO_DATA, name: CLEAR[name]} for name in CLEAR]]
+        cls.last_checks = [
+            # evening run, page opened, what the page should say
+            ("2026-12-24T20:00", "2026-12-25T05:00", {"evening": "2026-12-24", "missed": False}),
+            ("2026-12-24T20:00", "2026-12-25T23:59", {"evening": "2026-12-24", "missed": False}),
+            ("2026-12-24T20:00", "2026-12-26T00:00", {"evening": "2026-12-24", "missed": True}),
+            ("2026-12-25T00:30", "2026-12-25T05:00", {"evening": "2026-12-24", "missed": False}),  # late, after midnight
+            ("2026-12-31T20:00", "2027-01-01T05:00", {"evening": "2026-12-31", "missed": False}),
+            (None, "2026-12-25T05:00", None),  # empty history: can't tell, so no false alarm
+        ]
         points = [{"name": n, "lat": lat, "lon": lon} for n, lat, lon in SPOTS]
         result = subprocess.run(["node", str(Path(__file__).parent / "page_logic.js")], capture_output=True, text=True, timeout=60,
-                                input=json.dumps({"config": fog_check.CONFIG, "cases": cls.cases + cls.almost_empty, "request_spots": points}))
+                                input=json.dumps({"config": fog_check.CONFIG, "cases": cls.cases + cls.almost_empty, "request_spots": points,
+                                                  "last_checks": [{"rows": history_after(run), "now": now} for run, now, _ in cls.last_checks]}))
         if result.returncode:
             raise RuntimeError("The script in index.html didn't run:\n" + result.stderr)
         cls.page = json.loads(result.stdout)
@@ -103,6 +121,9 @@ class PageMatchesScript(OfflineTest):
         page = [result["empty"] for result in self.page["cases"][CASES:]]
         self.assertEqual([script_calls_it_empty(case) for case in self.almost_empty], page)
         self.assertEqual(set(page), {True, False})
+
+    def test_page_notices_a_missing_evening_run(self):
+        self.assertEqual(self.page["lastChecks"], [expected for _, _, expected in self.last_checks])
 
     def test_same_forecast_request_and_same_retry_without_visibility(self):
         answer = mock.MagicMock()

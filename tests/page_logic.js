@@ -1,5 +1,5 @@
 // Runs the real script from index.html without a browser, so the tests can compare it with fog_check.py.
-// Reads {config, cases, request_spots} as JSON from stdin and prints what the page works out.
+// Reads {config, cases, request_spots, last_checks} as JSON from stdin and prints what the page works out.
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -32,6 +32,7 @@ page.pageRows = vm.runInContext(`(({ spots, forecasts, now }) => {
 
 (async () => {
   const cases = input.cases.map(page.pageRows);
+  const lastChecks = vm.runInContext("input.last_checks.map(c => lastCheck(c.rows, c.now))", page);
   // First answer 400, as if Open-Meteo no longer accepted "visibility"
   const requests = [];
   page.fetch = async url => {
@@ -40,5 +41,5 @@ page.pageRows = vm.runInContext(`(({ spots, forecasts, now }) => {
   };
   page.spots = input.request_spots;
   await vm.runInContext("fetchForecast(spots)", page);
-  console.log(JSON.stringify({ cases, requests }));
+  console.log(JSON.stringify({ cases, lastChecks, requests }));
 })();

@@ -289,7 +289,13 @@ def update_history(path, now, forecast_row):
         window_end = datetime.fromisoformat(f"{day}T{row['sunrise']}") + timedelta(minutes=MINUTES_AFTER_SUNRISE)
         if window_end > now or date.fromisoformat(day) < now.date() - timedelta(days=3):
             continue  # morning not over yet, or too old to look up
-        label, min_vis = observed_label(fetch_observations(day, row["sunrise"]))
+        try:
+            observations = fetch_observations(day, row["sunrise"])
+        except Exception as e:  # noqa: BLE001
+            # Tomorrow's run looks it up again. Still save the new row: the page uses it to see that this run happened.
+            print(f"Observation not available: {e}")
+            break
+        label, min_vis = observed_label(observations)
         if label:
             row["observed"] = label
             row["min_visibility_m"] = "" if min_vis is None else str(round(min_vis))
