@@ -18,7 +18,8 @@ Owner: Felix. He edits through the GitHub website and checks results on his iPho
 - **If the check fails:** the workflow's `second-try` job waits 10 minutes and runs it again on a new machine. If that fails too, it sends one notification: "Fog check failed" / "No forecast tonight. Check the page." (with `curl`, so it works even if the script can't start). The run is only red if both tries failed or `history.csv` could not be saved.
 - **`index.html`**: static page on GitHub Pages (https://pfc-tak.github.io/fog-alert/), installed as an iPhone home-screen web app.
   - In the browser it fetches Open-Meteo and Bright Sky live, and reads `config.json` and `history.csv` (from raw.githubusercontent.com).
-  - Shows two tabs (the next two mornings), a Leaflet map (1.9.4 from unpkg, OpenStreetMap tiles; CARTO now needs an API key), the observation at the airport, per-spot cards and the track record.
+  - Shows two tabs (the next two mornings), a Leaflet map (1.9.4, unchanged copy in `leaflet/`; OpenStreetMap tiles; CARTO now needs an API key), the observation at the airport, per-spot cards and the track record.
+  - On a weak signal: requests stop after 10 s, each part shows up on its own, and the map code and font never hold up the forecast. The last loaded forecast is kept in the phone's localStorage and shown, marked "Old forecast", if the new one takes more than 3 s or fails.
   - Shows a warning at the top when `history.csv` has no row for today, i.e. last night's run is missing. So every successful run must add its row, even if Bright Sky is down.
   - Icons: `favicon.svg` and `apple-touch-icon.png`.
 - **`config.json`** is the single source of truth for spots (name, lat, lon, area) and thresholds. The script and the page both read it.

@@ -13,7 +13,8 @@ const page = vm.createContext({
   document: { getElementById: () => element, addEventListener() {} },
   window: { matchMedia: () => element },
   fetch: () => new Promise(() => {}), // the page starts loading by itself; leave it waiting
-  URLSearchParams, Intl, input
+  setTimeout() {}, localStorage: { getItem: () => null },
+  URLSearchParams, AbortController, Intl, input
 });
 vm.runInContext(script, page);
 vm.runInContext("C = input.config", page);
