@@ -29,6 +29,7 @@
   --mist: #a8b9c3;
   --mist-text: #162027;
   --warn: #a3400f;
+  --tb: #a3268a;
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light;
@@ -46,6 +47,7 @@
     --mist: #5d707c;
     --mist-text: #eef3f5;
     --warn: #f0a878;
+    --tb: #f27fd6;
     color-scheme: dark;
   }
 }
@@ -167,6 +169,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .result-miss, .result-false { color: var(--accent); }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; color: var(--muted); font-size: 0.8rem; }
 .legend .cell { width: auto; padding: 2px 8px; }
+#map + .legend { margin-top: 8px; }
+.ring { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; border: 2px solid var(--muted); border-radius: 50%; background: var(--surface); }
+.ring.tb { border: 4px solid var(--tb); }
 footer { color: var(--muted); font-size: 0.8rem; display: grid; gap: 8px; }
 footer a { color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
@@ -199,6 +204,7 @@ footer a { color: var(--accent); }
 
   <section id="map-section">
     <div id="map" role="img" aria-label="Map of the spots, coloured by forecast"></div>
+    <div class="legend"><span><i class="ring tb"></i>Trümmerberg</span><span><i class="ring"></i>Other spot</span></div>
   </section>
 
   <section>
@@ -553,8 +559,9 @@ function renderMap(m) {
     const c = colors[row.label];
     row.spots.forEach((s, idx) => {
       if (!s.far) bounds.push([s.lat, s.lon]); // far spots don't zoom the map out
+      const tb = s.name.startsWith("TB "); // Trümmerberge get a coloured ring, the inside still shows the forecast
       const dot = L.circleMarker([s.lat, s.lon], {
-        radius: row.label ? 9 : 6, weight: 2, color: c.stroke, fillColor: c.fill, fillOpacity: 1
+        radius: row.label ? 9 : 6, weight: tb ? 4 : 2, color: tb ? cssVar("--tb") : c.stroke, fillColor: c.fill, fillOpacity: 1
       });
       // Spots sharing a forecast square sit close together: one label for the group keeps them readable
       const permanent = !!row.label && idx === 0;
