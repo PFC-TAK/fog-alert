@@ -12,8 +12,9 @@
 <meta name="theme-color" content="#0e1418" media="(prefers-color-scheme: dark)">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<!-- media="print" until it has loaded, so a slow font never holds up the page -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="leaflet/leaflet.css">
 <style>
 /* Layout: one narrow column you read at the door. Morning tabs and summary, map, live observation, then every spot with an hour strip. */
 :root {
@@ -185,6 +186,7 @@ footer a { color: var(--accent); }
     <button id="refresh" type="button">Refresh</button>
   </header>
 
+  <p class="alarm" id="old" role="status" hidden></p>
   <p class="alarm" id="alarm" role="alert" hidden></p>
 
   <section class="summary" aria-live="polite">
@@ -226,7 +228,6 @@ footer a { color: var(--accent); }
   </footer>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const FOG_CODES = new Set([45, 48]);
 const HOURLY = ["weather_code", "temperature_2m", "dew_point_2m", "wind_speed_10m",
@@ -234,7 +235,11 @@ const HOURLY = ["weather_code", "temperature_2m", "dew_point_2m", "wind_speed_10
 const RIME_CODE = 48;
 const D2_RANGE_HOURS = 45; // ICON-D2 reaches ~48 h; past that the forecast comes from the 7 km ICON-EU
 
+const TIMEOUT_MS = 10000; // give up on a request after this long
+const SLOW_MS = 3000; // show the saved forecast if the new one takes longer than this
+
 let C = null;
+let configLoaded = false;
 let loadedAt = 0;
 const state = { now: null, mornings: [], sel: 0 };
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -294,6 +299,13 @@ function facts(h) {
   return out.join(" · ");
 }
 
+// Like fetch, but gives up instead of hanging on a weak signal
+function fetchInTime(url, options) {
+  const giveUp = new AbortController();
+  setTimeout(() => giveUp.abort(), TIMEOUT_MS);
+  return fetch(url, { ...options, signal: giveUp.signal });
+}
+
 async function fetchForecast(spots, withVisibility = true) {
   const params = new URLSearchParams({
     latitude: spots.map(s => s.lat).join(","),
@@ -304,7 +316,7 @@ async function fetchForecast(spots, withVisibility = true) {
     forecast_days: "3",
     models: "icon_seamless"
   });
-  const res = await fetch("https://api.open-meteo.com/v1/forecast?" + params);
+  const res = await fetchInTime("https://api.open-meteo.com/v1/forecast?" + params);
   // DWD is dropping visibility; if Open-Meteo refuses it, ask without it.
   if (res.status === 400 && withVisibility) return fetchForecast(spots, false);
   if (!res.ok) throw new Error(`Forecast service answered ${res.status}`);
@@ -314,7 +326,7 @@ async function fetchForecast(spots, withVisibility = true) {
 
 async function fetchObservation() {
   const params = new URLSearchParams({ lat: C.observation.lat, lon: C.observation.lon, tz: C.timezone });
-  const res = await fetch("https://api.brightsky.dev/current_weather?" + params);
+  const res = await fetchInTime("https://api.brightsky.dev/current_weather?" + params);
   if (!res.ok) throw new Error(`Observation service answered ${res.status}`);
   return res.json();
 }
@@ -503,7 +515,6 @@ let map = null, tiles = null, markerLayer = null, fitted = false;
 
 
 function initMap() {
-  if (!window.L) { document.getElementById("map-section").hidden = true; return; }
   map = L.map("map", {
     zoomControl: false,
     attributionControl: true,
@@ -518,6 +529,7 @@ function initMap() {
   }).addTo(map);
   markerLayer = L.layerGroup().addTo(map);
   dark.addEventListener("change", render); // dot colours follow the theme
+  if (state.mornings.length) renderMap(state.mornings[state.sel]);
 }
 
 function renderMap(m) {
@@ -586,7 +598,7 @@ function renderObservation(d) {
 
 // --- Track record (history.csv, written by the evening run) ----------------
 async function fetchHistory() {
-  const res = await fetch(C.history_url, { cache: "no-store" });
+  const res = await fetchInTime(C.history_url, { cache: "no-store" });
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`History answered ${res.status}`);
   const [head, ...lines] = (await res.text()).trim().split(/\r?\n/);
@@ -653,48 +665,105 @@ function renderRecord(rows) {
   box.replaceChildren(el("p", null, summary), wrap);
 }
 
+// --- Loading, also on a weak signal ------------------------------------------
+// The last forecast that loaded: { config, forecast, loaded }. Also kept on the phone for the next visit.
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem("fog-check")); } catch {}
+
+function save(loadedForecast) {
+  saved = loadedForecast;
+  try { localStorage.setItem("fog-check", JSON.stringify(saved)); } catch {} // not possible: kept until the page closes
+}
+
+// A typo in config.json has to show up as an error. Only fall back to the saved one if the file can't be reached.
+async function loadConfig() {
+  let text;
+  try {
+    const res = await fetchInTime("config.json", { cache: "no-store" });
+    if (!res.ok) throw new Error();
+    text = await res.text();
+  } catch {
+    if (!saved) throw new Error("The page couldn't load its settings. Check your connection and tap Refresh.");
+    C = saved.config;
+    return;
+  }
+  C = JSON.parse(text);
+  configLoaded = true;
+}
+
+// Shows the next two mornings. Returns false if the forecast is too old to cover any.
+function showForecast({ config, forecast, loaded }) {
+  const groups = groupByGrid(config.spots, forecast);
+  const daily = groups[0].data.daily;
+  const dates = daily.time.filter((t, i) => daily.sunrise[i] > state.now).slice(0, 2);
+  if (!dates.length) return false;
+  state.mornings = dates.map(date => buildMorning(groups, date, state.now));
+  if (state.sel >= state.mornings.length) state.sel = 0;
+  render();
+  document.getElementById("stamp").textContent = `Loaded ${loadedLabel(loaded)}`;
+  return true;
+}
+
+const loadedLabel = loaded => (loaded.slice(0, 10) === state.now.slice(0, 10) ? "" : shortDate(loaded.slice(0, 10)) + " ") + hm(loaded);
+
+function showSaved(status) {
+  if (!saved) return false;
+  C = C || saved.config;
+  state.now = nowLocal(C.timezone);
+  if (!showForecast(saved)) return false;
+  const old = document.getElementById("old");
+  old.replaceChildren(el("strong", null, `Old forecast, loaded ${loadedLabel(saved.loaded)}.`), " " + status);
+  old.hidden = false;
+  return true;
+}
+
+function showNoForecast() {
+  state.mornings = [];
+  document.getElementById("tabs").replaceChildren();
+  document.getElementById("spots").replaceChildren();
+  if (map) markerLayer.clearLayers();
+  document.getElementById("stamp").textContent = "Not loaded";
+  document.getElementById("headline").textContent = "Forecast didn't load";
+  document.getElementById("window").textContent = "Check your connection and tap Refresh.";
+}
+
 async function load() {
   const app = document.getElementById("app");
   app.classList.add("loading");
   document.getElementById("refresh").disabled = true;
+  const slow = setTimeout(() => showSaved("Still loading the new one."), SLOW_MS);
   try {
-    if (!C) {
-      const res = await fetch("config.json", { cache: "no-store" });
-      if (!res.ok) throw new Error("config.json could not be loaded");
-      C = await res.json();
-      initMap();
-    }
-    const now = nowLocal(C.timezone);
-    state.now = now;
-    const [forecast, obs, history] = await Promise.allSettled([fetchForecast(C.spots), fetchObservation(), fetchHistory()]);
-
-    if (forecast.status === "fulfilled") {
-      const groups = groupByGrid(C.spots, forecast.value);
-      // The next two sunrises after now: the coming morning and the one after
-      const d0 = groups[0].data.daily;
-      const dates = d0.time.filter((t, i) => d0.sunrise[i] > now).slice(0, 2);
-      state.mornings = dates.map(date => buildMorning(groups, date, now));
-      if (state.sel >= state.mornings.length) state.sel = 0;
-      render();
-    } else {
-      document.getElementById("headline").textContent = "Forecast didn't load";
-      document.getElementById("window").textContent = "Check your connection and tap Refresh.";
-    }
-
-    if (obs.status === "fulfilled") renderObservation(obs.value);
-    else document.getElementById("obs").replaceChildren(
-      el("span", "facts", "Live observation unavailable right now. The forecast below still works."));
-
-    renderLastCheck(history.status === "fulfilled" ? lastCheck(history.value, now) : null);
-    if (history.status === "fulfilled") renderRecord(history.value);
-    else document.getElementById("record").replaceChildren(el("p", "facts", "Track record couldn't load right now."));
-
-    loadedAt = Date.now();
-    document.getElementById("stamp").textContent = `Loaded ${hm(now)}`;
+    if (!configLoaded) await loadConfig();
+    state.now = nowLocal(C.timezone);
+    // Each part shows up as soon as it's there, without waiting for the others
+    await Promise.all([
+      fetchForecast(C.spots).then(forecast => {
+        clearTimeout(slow);
+        const fresh = { config: C, forecast, loaded: state.now };
+        showForecast(fresh);
+        if (!state.mornings[0].empty) save(fresh);
+        document.getElementById("old").hidden = true;
+        loadedAt = Date.now();
+      }, () => {
+        clearTimeout(slow);
+        if (!showSaved("The new one didn't load. Check your connection and tap Refresh.")) showNoForecast();
+      }),
+      fetchObservation().then(renderObservation, () => document.getElementById("obs").replaceChildren(
+        el("span", "facts", "Live observation unavailable right now. The forecast below still works."))),
+      fetchHistory().then(rows => {
+        renderLastCheck(lastCheck(rows, state.now));
+        renderRecord(rows);
+      }, () => {
+        renderLastCheck(null);
+        document.getElementById("record").replaceChildren(el("p", "facts", "Track record couldn't load right now."));
+      })
+    ]);
   } catch (err) {
+    document.getElementById("stamp").textContent = "Not loaded";
     document.getElementById("headline").textContent = "Something went wrong";
     document.getElementById("window").textContent = err.message;
   } finally {
+    clearTimeout(slow);
     app.classList.remove("loading");
     document.getElementById("refresh").disabled = false;
   }
@@ -707,5 +776,7 @@ document.addEventListener("visibilitychange", () => {
 });
 load();
 </script>
+<!-- The map comes last, so the forecast never waits for it -->
+<script src="leaflet/leaflet.js" async onload="initMap()" onerror="document.getElementById('map-section').hidden = true"></script>
 </body>
 </html>
